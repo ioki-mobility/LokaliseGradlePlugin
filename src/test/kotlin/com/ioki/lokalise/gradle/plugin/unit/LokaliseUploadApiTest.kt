@@ -20,9 +20,13 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import org.gradle.api.GradleException
 import org.junit.jupiter.api.Test
 import strikt.api.expectThat
+import strikt.assertions.contains
+import strikt.assertions.isA
 import strikt.assertions.isEqualTo
+import strikt.assertions.isNotNull
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LokaliseUploadApiTest {
@@ -234,7 +238,137 @@ class LokaliseUploadApiTest {
         )
         expectThat(currentTime).isEqualTo(1500)
     }
+
+    @Test
+    fun `uploadFile retries on 429 with doubling delay`() = runTest {
+        var timesUploaded = 0
+        val lokalise = createLokalise(
+            uploadFileResult = {
+                timesUploaded += 1
+                if (timesUploaded <= 2) {
+                    Result.Failure(createError(code = 429))
+                } else {
+                    Result.Success(createUploadFileResponse())
+                }
+            }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        lokaliseApi.uploadFiles(
+            fileInfos = listOf(createFileInfo()),
+            requestBody = createUploadFileRequest(),
+        )
+
+        expectThat(timesUploaded).isEqualTo(3)
+        expectThat(currentTime).isEqualTo(3000)
+    }
+
+    @Test
+    fun `uploadFile throws after all retries on 429`() = runTest {
+        var timesUploaded = 0
+        val lokalise = createLokalise(
+            uploadFileResult = {
+                timesUploaded += 1
+                Result.Failure(createError(code = 429))
+            }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        val result = runCatching {
+            lokaliseApi.uploadFiles(
+                fileInfos = listOf(createFileInfo()),
+                requestBody = createUploadFileRequest(),
+            )
+        }
+
+        expectThat(result.exceptionOrNull()).isA<GradleException>()
+        expectThat(timesUploaded).isEqualTo(6)
+        expectThat(currentTime).isEqualTo(31000)
+    }
+
+    @Test
+    fun `uploadFile does not retry on other errors`() = runTest {
+        var timesUploaded = 0
+        val lokalise = createLokalise(
+            uploadFileResult = {
+                timesUploaded += 1
+                Result.Failure(createError(code = 500))
+            }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        val result = runCatching {
+            lokaliseApi.uploadFiles(
+                fileInfos = listOf(createFileInfo()),
+                requestBody = createUploadFileRequest(),
+            )
+        }
+
+        expectThat(result.exceptionOrNull()).isA<GradleException>()
+        expectThat(timesUploaded).isEqualTo(1)
+    }
+
+    @Test
+    fun `checkProcess retries on 429`() = runTest {
+        var timesCheckProcess = 0
+        val lokalise = createLokalise(
+            retrieveProcessResult = {
+                timesCheckProcess += 1
+                if (timesCheckProcess == 1) {
+                    Result.Failure(createError(code = 429))
+                } else {
+                    Result.Success(createRetrieveProcessResponse(status = "finished"))
+                }
+            }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        lokaliseApi.checkProcess(fileUploads = listOf(createUploadFileResponse()))
+
+        expectThat(timesCheckProcess).isEqualTo(2)
+        expectThat(currentTime).isEqualTo(1000)
+    }
+
+    @Test
+    fun `checkProcess throws on errors other than 404 and 429`() = runTest {
+        val lokalise = createLokalise(
+            retrieveProcessResult = { Result.Failure(createError(code = 401, message = "Unauthorized")) }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        val result = runCatching {
+            lokaliseApi.checkProcess(fileUploads = listOf(createUploadFileResponse()))
+        }
+
+        expectThat(result.exceptionOrNull()).isA<GradleException>()
+            .get { message }
+            .isNotNull()
+            .contains("Unauthorized")
+    }
+
+    @Test
+    fun `checkProcess throws if process does not finish within timeout`() = runTest {
+        val lokalise = createLokalise(
+            retrieveProcessResult = { Result.Success(createRetrieveProcessResponse(status = "running")) }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        val result = runCatching {
+            lokaliseApi.checkProcess(fileUploads = listOf(createUploadFileResponse()))
+        }
+
+        expectThat(result.exceptionOrNull()).isA<GradleException>()
+        expectThat(currentTime).isEqualTo(10 * 60 * 1000L)
+    }
 }
+
+private fun createError(
+    code: Int = 0,
+    message: String = "",
+): Error = Error(
+    code = code,
+    message = message,
+)
 
 private fun createUploadFileRequest(
     data: String = "",

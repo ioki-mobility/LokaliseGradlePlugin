@@ -15,18 +15,27 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 import org.gradle.api.GradleException
 import org.gradle.api.provider.Provider
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 class LokaliseApiFactory(
     private val apiTokenProvider: Provider<String>,
     private val projectIdProvider: Provider<String>,
+    private val maxRetriesOnTooManyRequestsProvider: Provider<Int>,
 ) {
     fun createUploadApi(): LokaliseUploadApi = createLokaliseApi()
     fun createDownloadApi(): LokaliseDownloadApi = createLokaliseApi()
     fun createProjectApi(): LokaliseProjectApi = createLokaliseApi()
-    private fun createLokaliseApi(): DefaultLokaliseApi =
-        DefaultLokaliseApi(Lokalise(apiTokenProvider.get(), false), projectIdProvider.get())
+    private fun createLokaliseApi(): DefaultLokaliseApi {
+        val lokalise = maxRetriesOnTooManyRequestsProvider.orNull
+            ?.let { Lokalise(apiTokenProvider.get(), false, it) }
+            ?: Lokalise(apiTokenProvider.get(), false)
+        return DefaultLokaliseApi(lokalise, projectIdProvider.get())
+    }
 }
 
 interface LokaliseUploadApi {
@@ -77,7 +86,7 @@ internal class DefaultLokaliseApi(
                     }
                 }
             }
-            if (index != chunkedToSix.lastIndex) delay(1000)
+            if (index != chunkedToSix.lastIndex) delay(1.seconds)
             fileUploads.awaitAll()
         }
     }
@@ -86,7 +95,7 @@ internal class DefaultLokaliseApi(
         val chunkedToSix = fileUploads.chunkedToSix()
         chunkedToSix.forEachIndexed { index, chunkedFileUploads ->
             val deferreds = chunkedFileUploads.map { async { awaitProcess(it.process.processId) } }
-            if (index != chunkedToSix.lastIndex) delay(1000)
+            if (index != chunkedToSix.lastIndex) delay(1.seconds)
             deferreds.awaitAll()
         }
     }
@@ -136,34 +145,36 @@ internal class DefaultLokaliseApi(
      */
     private fun <T> List<T>.chunkedToSix(): List<List<T>> = chunked(6)
 
-    private suspend fun awaitProcess(processId: String): RetrieveProcessResponse? {
-        var latestProcess = null as RetrieveProcessResponse?
-        do {
-            val processResult = lokalise.retrieveProcess(
-                projectId = projectId,
-                processId = processId
-            )
+    private suspend fun awaitProcess(processId: String): RetrieveProcessResponse? =
+        withTimeoutOrNull(10.minutes) {
+            var latestProcess = null as RetrieveProcessResponse?
+            do {
+                val processResult = lokalise.retrieveProcess(
+                    projectId = projectId,
+                    processId = processId
+                )
 
-            when (processResult) {
-                is Failure -> {
-                    if (processResult.error.code == 404) {
-                        // 404 indicates it is done... I guess :)
-                        break
+                when (processResult) {
+                    is Failure -> {
+                        if (processResult.error.code == 404) {
+                            // 404 indicates it is done... I guess :)
+                            break
+                        }
+                        throw GradleException("Can't retrieve process $processId\n${processResult.error.message}")
+                    }
+
+                    is Success -> {
+                        latestProcess = processResult.data
+                        val processStatus = latestProcess.process.status
+                        if (finishedProcessStatus.contains(processStatus)) {
+                            break
+                        }
                     }
                 }
-
-                is Success -> {
-                    latestProcess = processResult.data
-                    val processStatus = latestProcess.process.status
-                    if (finishedProcessStatus.contains(processStatus)) {
-                        break
-                    }
-                }
-            }
-            delay(500)
-        } while (true)
-        return latestProcess
-    }
+                delay(500.milliseconds)
+            } while (true)
+            latestProcess
+        } ?: throw GradleException("Process $processId did not finish within 10 minutes")
 }
 
 data class FileInfo(

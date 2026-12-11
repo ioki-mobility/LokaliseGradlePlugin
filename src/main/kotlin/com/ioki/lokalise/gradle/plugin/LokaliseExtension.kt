@@ -25,6 +25,13 @@ abstract class LokaliseExtension(
     val pollUploadProcess: Property<Boolean> = objects.property(Boolean::class.java).convention(true)
 
     /**
+     * Retries requests answered with 429 "Too many requests" up to the given times with an exponential delay.
+     * Retrying is disabled if not set.
+     * See also https://developers.lokalise.com/reference/api-rate-limits
+     */
+    val maxRetriesOnTooManyRequests: Property<Int> = objects.property(Int::class.java)
+
+    /**
      * Downloads translations "async" via the LokaliseApi.
      * This should set to `true` if the project contains more than 10.000 key-language pairs.
      * See also https://developers.lokalise.com/reference/file-download-limitations

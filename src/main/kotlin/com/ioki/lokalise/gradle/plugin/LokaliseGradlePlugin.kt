@@ -12,7 +12,8 @@ class LokaliseGradlePlugin : Plugin<Project> {
 
         val apiFactory = LokaliseApiFactory(
             apiTokenProvider = lokaliseExtensions.apiToken,
-            projectIdProvider = lokaliseExtensions.projectId
+            projectIdProvider = lokaliseExtensions.projectId,
+            maxRetriesOnTooManyRequestsProvider = lokaliseExtensions.maxRetriesOnTooManyRequests,
         )
 
         project.tasks.registerUploadTranslationTask(

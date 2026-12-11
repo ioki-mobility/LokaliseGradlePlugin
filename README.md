@@ -133,6 +133,17 @@ lokalise {
 }
 ```
 
+#### Retry configuration (optional, disabled by default)
+
+Lokalise allows only 6 requests per second and answers with `429 Too many requests` otherwise
+(see [API rate limits](https://developers.lokalise.com/reference/api-rate-limits)).
+To retry those requests with an exponential delay, set `maxRetriesOnTooManyRequests`:
+```kotlin
+lokalise {
+  maxRetriesOnTooManyRequests.set(5)
+}
+```
+
 # Release
 
 ## Snapshot release

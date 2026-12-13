@@ -30,12 +30,10 @@ class LokaliseApiFactory(
     fun createUploadApi(): LokaliseUploadApi = createLokaliseApi()
     fun createDownloadApi(): LokaliseDownloadApi = createLokaliseApi()
     fun createProjectApi(): LokaliseProjectApi = createLokaliseApi()
-    private fun createLokaliseApi(): DefaultLokaliseApi {
-        val lokalise = maxRetriesOnTooManyRequestsProvider.orNull
-            ?.let { Lokalise(apiTokenProvider.get(), false, it) }
-            ?: Lokalise(apiTokenProvider.get(), false)
-        return DefaultLokaliseApi(lokalise, projectIdProvider.get())
-    }
+    private fun createLokaliseApi(): DefaultLokaliseApi = DefaultLokaliseApi(
+        lokalise = Lokalise(apiTokenProvider.get(), false, maxRetriesOnTooManyRequestsProvider.getOrElse(0))
+        projectId = projectIdProvider.get()
+    )
 }
 
 interface LokaliseUploadApi {

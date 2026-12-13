@@ -31,7 +31,7 @@ class LokaliseApiFactory(
     fun createDownloadApi(): LokaliseDownloadApi = createLokaliseApi()
     fun createProjectApi(): LokaliseProjectApi = createLokaliseApi()
     private fun createLokaliseApi(): DefaultLokaliseApi = DefaultLokaliseApi(
-        lokalise = Lokalise(apiTokenProvider.get(), false, maxRetriesOnTooManyRequestsProvider.getOrElse(0))
+        lokalise = Lokalise(apiTokenProvider.get(), false, maxRetriesOnTooManyRequestsProvider.getOrElse(0)),
         projectId = projectIdProvider.get()
     )
 }

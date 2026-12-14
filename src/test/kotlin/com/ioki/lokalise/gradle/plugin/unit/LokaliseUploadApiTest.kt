@@ -20,9 +20,14 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import org.gradle.api.GradleException
 import org.junit.jupiter.api.Test
 import strikt.api.expectThat
+import strikt.assertions.contains
+import strikt.assertions.isA
 import strikt.assertions.isEqualTo
+import strikt.assertions.isNotNull
+import kotlin.time.Duration.Companion.minutes
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LokaliseUploadApiTest {
@@ -234,7 +239,48 @@ class LokaliseUploadApiTest {
         )
         expectThat(currentTime).isEqualTo(1500)
     }
+
+    @Test
+    fun `checkProcess throws on errors other than 404`() = runTest {
+        val lokalise = createLokalise(
+            retrieveProcessResult = { Result.Failure(createError(code = 401, message = "Unauthorized")) }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        val result = runCatching {
+            lokaliseApi.checkProcess(fileUploads = listOf(createUploadFileResponse()))
+        }
+
+        expectThat(result.exceptionOrNull())
+            .isA<GradleException>()
+            .get { message }
+            .isNotNull()
+            .contains("Unauthorized")
+    }
+
+    @Test
+    fun `checkProcess throws if process does not finish within timeout`() = runTest {
+        val lokalise = createLokalise(
+            retrieveProcessResult = { Result.Success(createRetrieveProcessResponse(status = "running")) }
+        )
+        val lokaliseApi = DefaultLokaliseApi(lokalise, "projectId")
+
+        val result = runCatching {
+            lokaliseApi.checkProcess(fileUploads = listOf(createUploadFileResponse()))
+        }
+
+        expectThat(result.exceptionOrNull()).isA<GradleException>()
+        expectThat(currentTime).isEqualTo(10.minutes.inWholeMilliseconds)
+    }
 }
+
+private fun createError(
+    code: Int = 0,
+    message: String = "",
+): Error = Error(
+    code = code,
+    message = message,
+)
 
 private fun createUploadFileRequest(
     data: String = "",
